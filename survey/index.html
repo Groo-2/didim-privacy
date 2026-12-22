@@ -58,10 +58,10 @@
   <h1 id="title" tabindex="-1"></h1>
   <div id="body"></div>
   <button id="listen" type="button"></button>
-  <button id="mine" type="button"></button>
   <button id="record" type="button" class="main"></button>
   <button id="next" type="button"></button>
   <button id="back" type="button"></button>
+  <button id="mine" type="button"></button>
   <p id="status" role="status"></p>
   <a id="open" hidden>기본 브라우저에서 열기</a>
 </main>
@@ -235,7 +235,7 @@ function render() {
   $('listen').hidden = busy || !('speechSynthesis' in window);
   $('listen').textContent = intro || done ? '안내 듣기' : '질문 듣기';
 
-  $('mine').hidden = busy || intro || done || !(answer || voices[step]);
+  $('mine').hidden = busy || intro || done;
   $('mine').textContent = player.paused ? '내 답변 듣기' : '내 답변 멈추기';
 
   $('record').hidden = intro || done;
@@ -276,6 +276,11 @@ player.onended = player.onpause = player.onplay = render;
 function playMine() {
   const mine = answer || voices[step];
   stopSound();
+  say('');
+  if (!mine) {
+    say(sent[step] ? '이 휴대폰에 저장된 녹음이 없어 들려드릴 수 없습니다.' : '아직 녹음한 답변이 없습니다.');
+    return;
+  }
   URL.revokeObjectURL(player.src);
   player.src = URL.createObjectURL(mine);
   player.play().catch(() => say('녹음을 재생하지 못했습니다. 다시 눌러 주세요.'));
