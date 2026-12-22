@@ -58,6 +58,7 @@
   <h1 id="title" tabindex="-1"></h1>
   <div id="body"></div>
   <button id="listen" type="button"></button>
+  <button id="mine" type="button"></button>
   <button id="record" type="button" class="main"></button>
   <button id="next" type="button"></button>
   <button id="back" type="button"></button>
@@ -75,7 +76,7 @@ const INTRO = {
   title: '디딤 음성 설문',
   body: [
     '안녕하세요. 시각장애인분들의 일상 이동과 물건 찾기를 돕는 앱 디딤을 만들고 있는 숭실대학교 임세윤, 이상준입니다. 앱이 실제로 도움이 되도록 일상과 스마트폰 사용 경험을 여쭤보고 싶습니다.',
-    '질문은 모두 34개이고 20분에서 30분 정도 걸립니다. 답하기 어려운 질문은 건너뛰셔도 됩니다. 중간에 닫아도 보낸 답변은 저장되고, 같은 휴대폰으로 다시 열면 이어서 하실 수 있습니다.',
+    '질문은 모두 34개이고 20분에서 30분 정도 걸립니다. 답하기 어려운 질문은 건너뛰셔도 됩니다. 중간에 닫아도 보낸 답변은 저장되고, 같은 휴대폰으로 다시 열면 이어서 하실 수 있습니다. 설문을 마치기 전까지는 앞 질문으로 돌아가 내 답변을 다시 들으실 수 있습니다.',
     '녹음 시작하기를 누르고 삐 소리가 나면 말씀해 주세요. 다 말씀하신 뒤 녹음 끝내기를 눌러 주세요.',
     '답변은 동의 없이 공개하지 않으며 앱 개선에만 사용합니다. 이름과 연락처는 말씀해 주신 경우에만 저장하고, 답변을 구분하거나 추가로 여쭤볼 때만 사용합니다. 목소리와, 이름, 연락처, 시력 상태를 포함한 답변 내용을 저장하는 데 동의하시면 아래 시작 버튼을 눌러 주세요.',
   ],
@@ -180,6 +181,42 @@ const screenText = () =>
   : step < QUESTIONS.length ? { title: `${QUESTIONS.length}개 중 ${step + 1}번. ${QUESTIONS[step]}`, body: sent[step] ? [ANSWERED] : [] }
   : DONE;
 
+// ── 내 답변 보관 ──
+// 본인이 다시 들을 녹음은 이 휴대폰에만 둔다. 서버의 녹음은 아무도 읽을 수 없고, 이 페이지도 읽지 않는다.
+// 다른 응답자의 것이 섞이지 않게 지금 폴더의 녹음만 꺼내고, 나머지는 열 때마다 지운다.
+const voices = {};      // 질문 번호 → 녹음(Blob)
+const database = new Promise((done, fail) => {
+  const open = indexedDB.open('didim-voice-survey', 1);
+  open.onupgradeneeded = () => open.result.createObjectStore('voices');
+  open.onsuccess = () => done(open.result);
+  open.onerror = () => fail(open.error);
+});
+database.catch(() => { /* 저장이 막힌 브라우저에서는 창을 닫기 전까지만 들을 수 있다 */ });
+
+async function loadVoices() {
+  try {
+    const store = (await database).transaction('voices', 'readwrite').objectStore('voices');
+    store.openCursor().onsuccess = (event) => {
+      const cursor = event.target.result;
+      if (!cursor) return render();
+      const [owner, question] = cursor.key;
+      if (saved && owner === folder) voices[question] = voices[question] || cursor.value;
+      else cursor.delete();
+      cursor.continue();
+    };
+  } catch { /* 위와 같다 */ }
+}
+async function keepVoice(question, blob) {
+  voices[question] = blob;
+  try {
+    (await database).transaction('voices', 'readwrite').objectStore('voices').put(blob, [folder, question]);
+  } catch { /* 위와 같다 */ }
+}
+function startOver() {
+  try { localStorage.removeItem(SAVE_KEY); } catch { /* 저장된 것이 없다 */ }
+  location.reload();    // 다시 열리면서 새 폴더를 만들고 앞사람의 녹음을 지운다
+}
+
 function say(message) { $('status').textContent = message; }
 
 function render() {
@@ -198,8 +235,11 @@ function render() {
   $('listen').hidden = busy || !('speechSynthesis' in window);
   $('listen').textContent = intro || done ? '안내 듣기' : '질문 듣기';
 
+  $('mine').hidden = busy || intro || done || !(answer || voices[step]);
+  $('mine').textContent = player.paused ? '내 답변 듣기' : '내 답변 멈추기';
+
   $('record').hidden = intro || done;
-  $('record').textContent = busy ? '녹음 끝내기' : answer ? '다시 녹음하기' : '녹음 시작하기';
+  $('record').textContent = busy ? '녹음 끝내기' : answer || sent[step] ? '다시 녹음하기' : '녹음 시작하기';
 
   $('next').hidden = busy || done;
   $('next').textContent = intro ? (saved ? '이어서 하기' : '설문 시작하기')
@@ -207,12 +247,12 @@ function render() {
     : sent[step] ? (last ? '마치기' : '다음 질문')
     : (last ? '건너뛰고 마치기' : '건너뛰기');
 
-  $('back').hidden = busy || done || step < 1;
-  $('back').textContent = answer ? '보내고 이전 질문' : '이전 질문';
+  $('back').hidden = busy || step === 0 || (intro && !saved) || (done && !Object.keys(voices).length);
+  $('back').textContent = intro ? '처음부터 새로 하기' : done ? '내 답변 다시 듣기' : answer ? '보내고 이전 질문' : '이전 질문';
 
-  $('record').classList.toggle('main', !answer);
-  $('next').classList.toggle('main', intro || !!answer);
-  for (const id of ['listen', 'record', 'next', 'back']) {
+  $('record').classList.toggle('main', !answer && !sent[step]);
+  $('next').classList.toggle('main', intro || !!answer || !!sent[step]);
+  for (const id of ['listen', 'mine', 'record', 'next', 'back']) {
     $(id).setAttribute('aria-disabled', String(state === 'saving'));
   }
 }
@@ -222,7 +262,7 @@ function go(to) {
   saveProgress();
   answer = null;
   state = 'idle';
-  stopReading();
+  stopSound();
   say('');
   render();
   window.scrollTo(0, 0);
@@ -231,12 +271,22 @@ function go(to) {
 }
 
 // ── 읽어 주기 ──
-function stopReading() {
+const player = new Audio();
+player.onended = player.onpause = player.onplay = render;
+function playMine() {
+  const mine = answer || voices[step];
+  stopSound();
+  URL.revokeObjectURL(player.src);
+  player.src = URL.createObjectURL(mine);
+  player.play().catch(() => say('녹음을 재생하지 못했습니다. 다시 눌러 주세요.'));
+}
+function stopSound() {
+  player.pause();
   if ('speechSynthesis' in window) speechSynthesis.cancel();
 }
 function read() {
+  stopSound();
   if (!('speechSynthesis' in window)) return;
-  stopReading();
   const { title, body } = screenText();
   const speech = new SpeechSynthesisUtterance([title, ...body].join(' '));
   speech.lang = 'ko-KR';
@@ -261,7 +311,7 @@ async function startRecording() {
   const mine = ++attempt;
   const cancelled = () => mine !== attempt || state !== 'starting';
   state = 'starting';
-  stopReading();
+  stopSound();
   $('open').hidden = true;
   say('');
   render();
@@ -389,13 +439,14 @@ async function upload(blob) {
 async function leave(to) {
   if (answer) {
     state = 'saving';
-    stopReading();
+    stopSound();
     render();
     const pressed = to < step ? 'back' : 'next';
     say('보내는 중입니다.');
     try {
       await upload(answer);
       sent[step] = true;
+      keepVoice(step, answer);
     } catch (error) {
       console.error(error);
       state = 'idle';
@@ -409,12 +460,21 @@ async function leave(to) {
 
 $('listen').onclick = () => { if (state === 'idle') { autoRead = true; read(); } };
 $('next').onclick = () => { if (state === 'idle') leave(step < 0 && saved ? saved.step : step + 1); };
-$('back').onclick = () => { if (state === 'idle') leave(step - 1); };
+$('back').onclick = () => {
+  if (state !== 'idle') return;
+  if (step < 0) startOver();
+  else leave(step < QUESTIONS.length ? step - 1 : 0);
+};
+$('mine').onclick = () => {
+  if (state !== 'idle') return;
+  if (player.paused) playMine(); else stopSound();
+};
 $('record').onclick = () => {
   if (state === 'idle') startRecording();
   else if (state !== 'saving') stopRecording();
 };
 render();
+loadVoices();
 </script>
 </body>
 </html>
