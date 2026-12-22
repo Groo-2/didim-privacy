@@ -76,8 +76,8 @@ const INTRO = {
   title: '디딤 음성 설문',
   body: [
     '안녕하세요. 시각장애인분들의 일상 이동과 물건 찾기를 돕는 앱 디딤을 만들고 있는 숭실대학교 임세윤, 이상준입니다. 앱이 실제로 도움이 되도록 일상과 스마트폰 사용 경험을 여쭤보고 싶습니다.',
-    '질문은 모두 34개이고 20분에서 30분 정도 걸립니다. 답하기 어려운 질문은 건너뛰셔도 됩니다. 중간에 닫아도 보낸 답변은 저장되고, 같은 휴대폰으로 다시 열면 이어서 하실 수 있습니다. 설문을 마치기 전까지는 앞 질문으로 돌아가 내 답변을 다시 들으실 수 있습니다.',
-    '녹음 시작하기를 누르고 삐 소리가 나면 말씀해 주세요. 다 말씀하신 뒤 녹음 끝내기를 눌러 주세요.',
+    '질문은 모두 34개이고 20분에서 30분 정도 걸립니다. 답하기 어려운 질문은 녹음하지 않고 다음 질문을 눌러 건너뛰셔도 됩니다. 중간에 닫아도 보낸 답변은 저장되고, 같은 휴대폰으로 다시 열면 이어서 하실 수 있습니다. 설문을 마치기 전까지는 앞 질문으로 돌아가 내 답변을 다시 들으실 수 있습니다.',
+    '녹음 시작하기를 누르고 삐 소리가 나면 말씀해 주세요. 다 말씀하신 뒤 녹음 끝내기를 누르고, 다음 질문을 누르면 답변이 전송됩니다.',
     '답변은 동의 없이 공개하지 않으며 앱 개선에만 사용합니다. 이름과 연락처는 말씀해 주신 경우에만 저장하고, 답변을 구분하거나 추가로 여쭤볼 때만 사용합니다. 목소리와, 이름, 연락처, 시력 상태를 포함한 답변 내용을 저장하는 데 동의하시면 아래 시작 버튼을 눌러 주세요.',
   ],
 };
@@ -126,7 +126,7 @@ const QUESTIONS = [
   // 마무리
   '마지막 질문입니다. 여쭤보지 못한 것 중에 꼭 하고 싶은 말씀이 있나요?',
 ];
-const ANSWERED = '이미 답하신 질문입니다. 그대로 두셔도 되고, 다시 녹음해 보내시면 새 답변을 사용합니다.';
+const ANSWERED = '이미 답하신 질문입니다. 다시 녹음하시면 새 답변을 사용합니다.';
 const DONE = {
   title: '설문이 끝났습니다. 감사합니다.',
   body: ['보내 주신 답변은 디딤을 더 좋게 만드는 데 쓰겠습니다. 이제 이 화면을 닫으셔도 됩니다.'],
@@ -178,7 +178,7 @@ const sent = saved ? saved.sent : {};    // 전송까지 끝난 질문
 
 const screenText = () =>
   step < 0 ? INTRO
-  : step < QUESTIONS.length ? { title: `${QUESTIONS.length}개 중 ${step + 1}번. ${QUESTIONS[step]}`, body: sent[step] ? [ANSWERED] : [] }
+  : step < QUESTIONS.length ? { title: `${QUESTIONS.length}개 중 ${step + 1}번. ${QUESTIONS[step]}`, body: [] }
   : DONE;
 
 // ── 내 답변 보관 ──
@@ -231,29 +231,29 @@ function render() {
     return p;
   }));
 
-  // 녹음 중에는 '녹음 끝내기' 하나만 남겨 잘못 누를 일을 없앤다
-  $('listen').hidden = busy || !('speechSynthesis' in window);
-  $('listen').textContent = intro || done ? '안내 듣기' : '질문 듣기';
+  // 질문 화면의 버튼은 녹음 여부와 상관없이 개수, 이름, 자리, 색이 늘 같다.
+  // 누르면 멈추는 버튼(녹음, 내 답변)만 켜져 있는 동안 '끝내기', '멈추기'가 된다.
+  const question = !intro && !done;
+  $('listen').hidden = !('speechSynthesis' in window);
+  $('listen').textContent = question ? '질문 듣기' : '안내 듣기';
 
-  $('mine').hidden = busy || intro || done;
+  $('record').hidden = !question;
+  $('record').textContent = busy ? '녹음 끝내기' : '녹음 시작하기';
+
+  $('next').hidden = done;
+  $('next').textContent = intro ? (saved ? '이어서 하기' : '설문 시작하기')
+    : last ? '설문 마치기' : '다음 질문';
+  $('next').classList.toggle('main', intro);
+
+  $('back').hidden = (intro && !saved) || (done && !Object.keys(voices).length);
+  $('back').textContent = intro ? '처음부터 새로 하기' : done ? '내 답변 다시 듣기' : '이전 질문';
+
+  $('mine').hidden = !question;
   $('mine').textContent = player.paused ? '내 답변 듣기' : '내 답변 멈추기';
 
-  $('record').hidden = intro || done;
-  $('record').textContent = busy ? '녹음 끝내기' : answer || sent[step] ? '다시 녹음하기' : '녹음 시작하기';
-
-  $('next').hidden = busy || done;
-  $('next').textContent = intro ? (saved ? '이어서 하기' : '설문 시작하기')
-    : answer ? (last ? '보내고 마치기' : '보내고 다음 질문')
-    : sent[step] ? (last ? '마치기' : '다음 질문')
-    : (last ? '건너뛰고 마치기' : '건너뛰기');
-
-  $('back').hidden = busy || step === 0 || (intro && !saved) || (done && !Object.keys(voices).length);
-  $('back').textContent = intro ? '처음부터 새로 하기' : done ? '내 답변 다시 듣기' : answer ? '보내고 이전 질문' : '이전 질문';
-
-  $('record').classList.toggle('main', !answer && !sent[step]);
-  $('next').classList.toggle('main', intro || !!answer || !!sent[step]);
   for (const id of ['listen', 'mine', 'record', 'next', 'back']) {
-    $(id).setAttribute('aria-disabled', String(state === 'saving'));
+    const off = state === 'saving' || (busy && id !== 'record');
+    $(id).setAttribute('aria-disabled', String(off));
   }
 }
 
@@ -263,7 +263,7 @@ function go(to) {
   answer = null;
   state = 'idle';
   stopSound();
-  say('');
+  say(sent[step] ? ANSWERED : '');
   render();
   window.scrollTo(0, 0);
   $('title').focus();   // 화면 낭독기가 새 질문을 바로 읽는다
@@ -375,7 +375,7 @@ async function startRecording() {
     render();
     beep(440);
     say(answer
-      ? `${seconds}초 동안 녹음했습니다. ${$('next').textContent} 버튼을 누르면 전송됩니다.`
+      ? `${seconds}초 동안 녹음했습니다. ${$('next').textContent} 버튼을 누르면 전송됩니다. 다시 녹음하시려면 녹음 시작하기를 눌러 주세요.`
       : '녹음되지 않았습니다. 다시 녹음해 주세요.');
   };
   answer = null;
@@ -468,6 +468,7 @@ $('next').onclick = () => { if (state === 'idle') leave(step < 0 && saved ? save
 $('back').onclick = () => {
   if (state !== 'idle') return;
   if (step < 0) startOver();
+  else if (step === 0) say('첫 번째 질문입니다.');
   else leave(step < QUESTIONS.length ? step - 1 : 0);
 };
 $('mine').onclick = () => {
