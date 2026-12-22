@@ -60,6 +60,7 @@
   <button id="listen" type="button"></button>
   <button id="record" type="button" class="main"></button>
   <button id="next" type="button"></button>
+  <button id="back" type="button"></button>
   <p id="status" role="status"></p>
   <a id="open" hidden>기본 브라우저에서 열기</a>
 </main>
@@ -74,12 +75,13 @@ const INTRO = {
   title: '디딤 음성 설문',
   body: [
     '안녕하세요. 시각장애인분들의 일상 이동과 물건 찾기를 돕는 앱 디딤을 만들고 있는 숭실대학교 임세윤, 이상준입니다. 앱이 실제로 도움이 되도록 일상과 스마트폰 사용 경험을 여쭤보고 싶습니다.',
-    '질문은 모두 33개이고 20분에서 30분 정도 걸립니다. 답하기 어려운 질문은 건너뛰셔도 됩니다. 중간에 닫아도 보낸 답변은 저장되고, 같은 휴대폰으로 다시 열면 이어서 하실 수 있습니다.',
+    '질문은 모두 34개이고 20분에서 30분 정도 걸립니다. 답하기 어려운 질문은 건너뛰셔도 됩니다. 중간에 닫아도 보낸 답변은 저장되고, 같은 휴대폰으로 다시 열면 이어서 하실 수 있습니다.',
     '녹음 시작하기를 누르고 삐 소리가 나면 말씀해 주세요. 다 말씀하신 뒤 녹음 끝내기를 눌러 주세요.',
-    '답변은 동의 없이 공개하지 않으며 앱 개선에만 사용합니다. 목소리와, 시력 상태를 포함한 답변 내용을 저장하는 데 동의하시면 아래 시작 버튼을 눌러 주세요.',
+    '답변은 동의 없이 공개하지 않으며 앱 개선에만 사용합니다. 이름과 연락처는 말씀해 주신 경우에만 저장하고, 답변을 구분하거나 추가로 여쭤볼 때만 사용합니다. 목소리와, 이름, 연락처, 시력 상태를 포함한 답변 내용을 저장하는 데 동의하시면 아래 시작 버튼을 눌러 주세요.',
   ],
 };
 const QUESTIONS = [
+  '성함이나 별명을 말씀해 주세요. 추가로 여쭤봐도 괜찮으시면 전화번호나 인스타그램 아이디도 함께 말씀해 주세요. 원하지 않으시면 건너뛰셔도 됩니다.',
   // 시작 전
   '시력 상태를 말씀해 주실 수 있나요? 전맹인지 저시력인지, 선천인지 후천인지, 언제부터인지 말씀해 주세요. 답하기 불편하시면 건너뛰셔도 됩니다.',
   '평소 외출은 얼마나, 주로 어디로 하세요?',
@@ -123,6 +125,7 @@ const QUESTIONS = [
   // 마무리
   '마지막 질문입니다. 여쭤보지 못한 것 중에 꼭 하고 싶은 말씀이 있나요?',
 ];
+const ANSWERED = '이미 답하신 질문입니다. 그대로 두셔도 되고, 다시 녹음해 보내시면 새 답변을 사용합니다.';
 const DONE = {
   title: '설문이 끝났습니다. 감사합니다.',
   body: ['보내 주신 답변은 디딤을 더 좋게 만드는 데 쓰겠습니다. 이제 이 화면을 닫으셔도 됩니다.'],
@@ -140,19 +143,20 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 let step = -1;          // -1: 안내, 0..n-1: 질문, n: 끝
 let state = 'idle';     // idle | starting | recording | saving
 let answer = null;      // 현재 질문의 녹음(Blob)
+let answerName = '';    // 그 녹음을 저장할 파일 이름. 보내기를 다시 시도해도 바뀌지 않는다
 let recorder = null;
 let attempt = 0;        // 취소 직후 다시 눌러도 앞선 시도가 되살아나지 않게 한다
 let audio = null;
 let autoRead = false;   // '듣기'를 한 번이라도 누른 사람에게는 다음 질문도 읽어 준다
 
 // 중간에 닫았다가 다시 열면 같은 폴더, 다음 질문부터 이어 간다
-const SAVE_KEY = 'didim-voice-survey';
+const SAVE_KEY = 'didim-voice-survey-2';   // 질문 순서가 바뀌면 숫자를 올린다
 const saved = (() => {
   try { return JSON.parse(localStorage.getItem(SAVE_KEY)); } catch { return null; }
 })();
 function saveProgress() {
   try {
-    if (step < QUESTIONS.length) localStorage.setItem(SAVE_KEY, JSON.stringify({ folder, step }));
+    if (step < QUESTIONS.length) localStorage.setItem(SAVE_KEY, JSON.stringify({ folder, step, takes, sent }));
     else localStorage.removeItem(SAVE_KEY);
   } catch { /* 저장이 막힌 브라우저에서는 이어 하기만 안 된다 */ }
 }
@@ -167,9 +171,13 @@ const folder = saved ? saved.folder : (() => {
          `_${two(d.getHours())}${two(d.getMinutes())}_${random}`;
 })();
 
+// 질문별로 보내기를 시작한 녹음 수. 다시 답하면 q3, q3_2, q3_3 순서로 저장되고 숫자가 가장 큰 것이 최신이다
+const takes = saved ? saved.takes : {};
+const sent = saved ? saved.sent : {};    // 전송까지 끝난 질문
+
 const screenText = () =>
   step < 0 ? INTRO
-  : step < QUESTIONS.length ? { title: `${QUESTIONS.length}개 중 ${step + 1}번. ${QUESTIONS[step]}`, body: [] }
+  : step < QUESTIONS.length ? { title: `${QUESTIONS.length}개 중 ${step + 1}번. ${QUESTIONS[step]}`, body: sent[step] ? [ANSWERED] : [] }
   : DONE;
 
 function say(message) { $('status').textContent = message; }
@@ -196,11 +204,15 @@ function render() {
   $('next').hidden = busy || done;
   $('next').textContent = intro ? (saved ? '이어서 하기' : '설문 시작하기')
     : answer ? (last ? '보내고 마치기' : '보내고 다음 질문')
+    : sent[step] ? (last ? '마치기' : '다음 질문')
     : (last ? '건너뛰고 마치기' : '건너뛰기');
+
+  $('back').hidden = busy || done || step < 1;
+  $('back').textContent = answer ? '보내고 이전 질문' : '이전 질문';
 
   $('record').classList.toggle('main', !answer);
   $('next').classList.toggle('main', intro || !!answer);
-  for (const id of ['listen', 'record', 'next']) {
+  for (const id of ['listen', 'record', 'next', 'back']) {
     $(id).setAttribute('aria-disabled', String(state === 'saving'));
   }
 }
@@ -300,7 +312,10 @@ async function startRecording() {
     clearTimeout(limit);
     release();
     const seconds = Math.round((Date.now() - startedAt) / 1000);
-    if (chunks.length) answer = new Blob(chunks, { type: mic.mimeType.split(';')[0] });
+    if (chunks.length) {
+      answer = new Blob(chunks, { type: mic.mimeType.split(';')[0] });
+      answerName = '';
+    }
     state = 'idle';
     render();
     beep(440);
@@ -349,9 +364,13 @@ function showMicError(error) {
 
 // ── 보내기 ──
 async function upload(blob) {
-  const extension = blob.type === 'audio/mp4' ? 'm4a' : 'webm';
+  if (!answerName) {
+    const take = takes[step] = (takes[step] || 0) + 1;
+    answerName = `q${step + 1}${take > 1 ? `_${take}` : ''}.${blob.type === 'audio/mp4' ? 'm4a' : 'webm'}`;
+    saveProgress();
+  }
   const response = await fetch(
-    `${SUPABASE_URL}/storage/v1/object/${BUCKET}/${folder}/q${step + 1}.${extension}`, {
+    `${SUPABASE_URL}/storage/v1/object/${BUCKET}/${folder}/${answerName}`, {
       method: 'POST',
       headers: {
         apikey: SUPABASE_KEY,
@@ -367,27 +386,30 @@ async function upload(blob) {
   throw new Error(detail);
 }
 
-async function next() {
+async function leave(to) {
   if (answer) {
     state = 'saving';
     stopReading();
     render();
+    const pressed = to < step ? 'back' : 'next';
     say('보내는 중입니다.');
     try {
       await upload(answer);
+      sent[step] = true;
     } catch (error) {
       console.error(error);
       state = 'idle';
       render();
-      say(`보내지 못했습니다. 녹음은 그대로 있습니다. 인터넷 연결을 확인하고 ${$('next').textContent} 버튼을 다시 눌러 주세요.`);
+      say(`보내지 못했습니다. 녹음은 그대로 있습니다. 인터넷 연결을 확인하고 ${$(pressed).textContent} 버튼을 다시 눌러 주세요.`);
       return;
     }
   }
-  go(step < 0 && saved ? saved.step : step + 1);
+  go(to);
 }
 
 $('listen').onclick = () => { if (state === 'idle') { autoRead = true; read(); } };
-$('next').onclick = () => { if (state === 'idle') next(); };
+$('next').onclick = () => { if (state === 'idle') leave(step < 0 && saved ? saved.step : step + 1); };
+$('back').onclick = () => { if (state === 'idle') leave(step - 1); };
 $('record').onclick = () => {
   if (state === 'idle') startRecording();
   else if (state !== 'saving') stopRecording();
